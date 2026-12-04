@@ -6,6 +6,7 @@ Based on [PySpark DataSource API](https://spark.apache.org/docs/preview/api/pyth
   - [Available data sources](#available-data-sources)
     - [Splunk data source](#splunk-data-source)
       - [Writing to Splunk](#writing-to-splunk)
+      - [Writing to CrowdStrike Falcon Next-Gen SIEM](#writing-to-crowdstrike-falcon-next-gen-siem)
       - [Reading from Splunk](#reading-from-splunk)
         - [Batch Read](#batch-read)
         - [Streaming Read](#streaming-read)
@@ -95,8 +96,33 @@ Supported write options:
 - `ack_timeout` (float, optional, default: 300) - seconds to wait for all acknowledgements before the write fails.
 - `ack_poll_interval` (float, optional, default: 2) - seconds between acknowledgement checks.
 - `verify_ssl` (string, optional, default: `true`) - TLS certificate verification of the HEC endpoint: `true`, `false` (for example, for a self-signed certificate in a test setup), or a path to a CA bundle file.
+- `auth_scheme` (string, optional, default: `Splunk`) - scheme of the `Authorization` header that carries the HEC token: `Splunk` (`Authorization: Splunk <token>`) or `Bearer` (`Authorization: Bearer <token>`).  Use `Bearer` for HEC endpoints that expect it, such as CrowdStrike Falcon Next-Gen SIEM and Falcon LogScale.
 
 Nested columns (structs, arrays of structs) are sent as JSON objects.  If Splunk returns an error status (for example, an invalid token or index), the write fails with the Splunk response text, so a streaming query does not move its checkpoint past data that was not sent.  Delivery is at-least-once: a retried task or micro-batch can send the same events again.
+
+#### Writing to CrowdStrike Falcon Next-Gen SIEM
+
+[Falcon Next-Gen SIEM](https://www.crowdstrike.com/platform/next-gen-siem/) (and Falcon LogScale) ingests third-party data through a HEC-compatible *HTTP Event Connector*.  It accepts the same HEC event format, but the API key is sent as `Authorization: Bearer <key>`.  So use the `splunk` data source with `auth_scheme` set to `Bearer`:
+
+```python
+df.write.format("splunk").mode("append") \
+  .option("url", "https://<connector-id>.ingest.<region>.crowdstrike.com/services/collector") \
+  .option("token", dbutils.secrets.get("<scope>", "crowdstrike-hec-key")) \
+  .option("auth_scheme", "Bearer") \
+  .option("sourcetype", "lakewatch:alert") \
+  .save()
+```
+
+What to set up in Falcon:
+
+- A data connector of type *HEC / HTTP Event Connector*.  Copy its API URL and API key when you create it (the key is shown only once).
+- A parser attached to the connector.  Each event body is the JSON of one row; for a custom source, write a parser that follows the [CrowdStrike Parsing Standard](https://developer.crowdstrike.com/ngsiem/cps/overview/).
+- Correlation rules over the ingested events, if the events should create Falcon detections or cases.
+- Network access from the Spark compute to the connector host (on Databricks serverless, allow it in the network policy).
+
+The `use_ack` option is Splunk-specific; don't set it for CrowdStrike.
+
+For a complete example that forwards Databricks Lakewatch alerts (with the [`lakewatch-alerts`](#databricks-lakewatch-alerts) data source) and signals to Falcon Next-Gen SIEM with a Lakeflow Spark Declarative Pipeline and a Databricks Asset Bundle, see [lakewatch-crowdstrike-sync](https://github.com/alexott/databricks-cybersecurity-playground/tree/main/lakewatch-crowdstrike-sync).
 
 #### Reading from Splunk
 
@@ -810,6 +836,8 @@ Supported options:
   - `safety_lag_seconds` (int, optional, default: 60) - how far each micro-batch stays behind the current time, so alerts that are being created aren't missed.
 
 The schema is predefined: `name` (unique key), `alert_id`, `seq_id` (display id like `sec-42`, not unique across workspaces), `catalog_id`, `alert_type`, `alert_state`, `classification`, `severity`, `title`, `description`, `origin` (struct: `type`, `resource_name`, `display_name`), `assignee` (struct: `id`, `principal_type`, `email`, `display_name`), `first_event_summary`, `total_event_count`, `first_event_time`, `last_event_time`, `create_time`, `update_time`, and `annotations` (map).
+
+To forward Lakewatch alerts and signals to CrowdStrike Falcon Next-Gen SIEM, see [Writing to CrowdStrike Falcon Next-Gen SIEM](#writing-to-crowdstrike-falcon-next-gen-siem).
 
 > [!NOTE]
 > The Lakewatch v2 API isn't publicly documented yet and may change.
