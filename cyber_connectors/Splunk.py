@@ -248,6 +248,8 @@ class SplunkDataSource(DataSource):
     - use_ack: (optional) wait for HEC indexer acknowledgement before finishing the write (default: false)
     - ack_timeout: (optional) seconds to wait for all acknowledgements (default: 300)
     - ack_poll_interval: (optional) seconds between acknowledgement polls (default: 2)
+    - auth_scheme: (optional) Authorization scheme for the HEC token - Splunk (default) or Bearer.
+                   Use Bearer for CrowdStrike Falcon Next-Gen SIEM / Falcon LogScale HEC endpoints.
 
     Read options:
     - splunkd_url: Splunk management API URL (e.g., https://splunk.example.com:8089)
@@ -454,6 +456,10 @@ class SplunkDataSource(DataSource):
         return SplunkHecBatchWriter(self.options)
 
 
+# Accepted values of the HEC writer's auth_scheme option, in their canonical header form.
+HEC_AUTH_SCHEMES = {"splunk": "Splunk", "bearer": "Bearer"}
+
+
 class SplunkHecWriter:
     """ """
 
@@ -483,6 +489,10 @@ class SplunkHecWriter:
         self.ack_timeout = float(self.options.get("ack_timeout", "300"))
         self.ack_poll_interval = float(self.options.get("ack_poll_interval", "2"))
         self.verify_ssl = _parse_verify_ssl(self.options.get("verify_ssl", "true"))
+        scheme = str(self.options.get("auth_scheme", "Splunk")).strip().lower()
+        if scheme not in HEC_AUTH_SCHEMES:
+            raise ValueError(f"Invalid auth_scheme: {scheme!r}. Expected one of: Splunk, Bearer")
+        self.auth_scheme = HEC_AUTH_SCHEMES[scheme]
         self.ack_url = None
         if self.use_ack:
             pos = self.url.find("/services/collector")
@@ -531,7 +541,7 @@ class SplunkHecWriter:
             raise RuntimeError("TaskContext is not available")
         partition_id = context.partitionId()
         cnt = 0
-        headers = {"Authorization": f"Splunk {self.token}"}
+        headers = {"Authorization": f"{self.auth_scheme} {self.token}"}
         if self.use_ack:
             headers["X-Splunk-Request-Channel"] = str(uuid.uuid4())
         s = get_http_session(additional_headers=headers, retry_on_post=True)

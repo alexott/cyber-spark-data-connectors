@@ -430,6 +430,44 @@ class TestSplunkHecWriterHardening:
         assert "X-Splunk-Request-Channel" not in headers
 
 
+class TestSplunkHecWriterAuthScheme:
+    """auth_scheme option of the HEC writer (Bearer for CrowdStrike Falcon Next-Gen SIEM / LogScale)."""
+
+    def _auth_header(self, hec_session):
+        return hec_session.get_http_session.call_args[1]["additional_headers"]["Authorization"]
+
+    def test_default_scheme_is_splunk(self, hec_session, basic_options):
+        """Without auth_scheme, the Splunk scheme is used, as before."""
+        SplunkHecBatchWriter(basic_options).write(iter([Row(id=1)]))
+        assert self._auth_header(hec_session) == "Splunk test-token-12345"
+
+    @pytest.mark.parametrize("value", ["Bearer", "bearer", " BEARER "])
+    def test_bearer_scheme(self, hec_session, basic_options, value):
+        """Bearer is accepted in any case and sent in its canonical form."""
+        options = {**basic_options, "auth_scheme": value}
+        SplunkHecBatchWriter(options).write(iter([Row(id=1)]))
+        assert self._auth_header(hec_session) == "Bearer test-token-12345"
+
+    def test_explicit_splunk_scheme(self, hec_session, basic_options):
+        """An explicit Splunk scheme behaves like the default."""
+        options = {**basic_options, "auth_scheme": "splunk"}
+        SplunkHecBatchWriter(options).write(iter([Row(id=1)]))
+        assert self._auth_header(hec_session) == "Splunk test-token-12345"
+
+    def test_invalid_scheme_raises(self, basic_options):
+        """An unknown scheme fails at writer creation, not on the first request."""
+        with pytest.raises(ValueError, match="auth_scheme"):
+            SplunkHecBatchWriter({**basic_options, "auth_scheme": "Basic"})
+
+    def test_bearer_payload_unchanged(self, hec_session, basic_options):
+        """The scheme changes only the header; the HEC event envelope stays the same."""
+        options = {**basic_options, "auth_scheme": "Bearer", "sourcetype": "lakewatch:alert"}
+        SplunkHecBatchWriter(options).write(iter([Row(id=1)]))
+        event = _sent_events(hec_session)[0]
+        assert event["sourcetype"] == "lakewatch:alert"
+        assert event["event"] == {"id": 1}
+
+
 class TestSplunkHecStreamWriter:
     """Test SplunkHecStreamWriter functionality."""
 

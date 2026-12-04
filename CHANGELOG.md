@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.  The format fol
 [PyPI](https://pypi.org/project/cyber-spark-data-connectors/) and
 [GitHub](https://github.com/alexott/cyber-spark-data-connectors/releases).
 
+## [Unreleased]
+
+### Splunk
+
+- New HEC write option `auth_scheme`: `Splunk` (default) or `Bearer`.  With `Bearer`, the writer sends
+  `Authorization: Bearer <token>`, so it can write to HEC-compatible endpoints that expect a bearer token, such as
+  CrowdStrike Falcon Next-Gen SIEM and Falcon LogScale.  An unknown value fails when the writer is created.
+  README: new section "Writing to CrowdStrike Falcon Next-Gen SIEM".
+
 ## [0.0.10] - 2026-11-04
 
 ### Splunk
